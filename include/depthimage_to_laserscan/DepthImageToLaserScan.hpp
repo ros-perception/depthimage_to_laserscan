@@ -34,6 +34,8 @@
 #define DEPTHIMAGE_TO_LASERSCAN__DEPTHIMAGETOLASERSCAN_HPP_
 
 #include <cmath>
+#include <cstdint>
+#include <stdexcept>
 #include <string>
 
 #include "depthimage_to_laserscan/DepthImageToLaserScan_export.h"
@@ -163,6 +165,18 @@ private:
     // Combine unit conversion (if necessary) with scaling by focal length for computing (X,Y)
     double unit_scaling = depthimage_to_laserscan::DepthTraits<T>::toMeters(T(1));
     float constant_x = unit_scaling / cam_model.fx();
+
+    const uint64_t min_step = static_cast<uint64_t>(depth_msg->width) * sizeof(T);
+    if (depth_msg->step < min_step) {
+      throw std::runtime_error("Depth image step is smaller than one row of pixels.");
+    }
+    // Last row may omit padding: (height - 1) * step + one pixel row.
+    const uint64_t prev_rows =
+      depth_msg->height > 0 ? static_cast<uint64_t>(depth_msg->height - 1) : 0;
+    const uint64_t needed = prev_rows * depth_msg->step + min_step;
+    if (depth_msg->data.size() < needed) {
+      throw std::runtime_error("Depth image data is smaller than height, width, and step.");
+    }
 
     const T * depth_row = reinterpret_cast<const T *>(&depth_msg->data[0]);
     int row_step = depth_msg->step / sizeof(T);
