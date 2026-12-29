@@ -35,6 +35,8 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <stdexcept>
+#include <string>
 
 // Bring in my package's API, which is what I'm testing
 #include <depthimage_to_laserscan/DepthImageToLaserScan.hpp>
@@ -134,8 +136,13 @@ TEST(ConvertTest, testExceptions)
   // Does not segfault as long as scan_height = 1
   depth_msg_->encoding = sensor_msgs::image_encodings::RGB8;
   EXPECT_THROW(dtl.convert_msg(depth_msg_, info_msg_), std::runtime_error);
-  depth_msg_->encoding = sensor_msgs::image_encodings::TYPE_32FC1;
-  EXPECT_NO_THROW(dtl.convert_msg(depth_msg_, info_msg_));
+
+  sensor_msgs::msg::Image::SharedPtr float_msg(new sensor_msgs::msg::Image(*depth_msg_));
+  float_msg->encoding = sensor_msgs::image_encodings::TYPE_32FC1;
+  float_msg->step = float_msg->width * 4;
+  float_msg->data.assign(float_msg->step * float_msg->height, 0);
+  EXPECT_NO_THROW(dtl.convert_msg(float_msg, info_msg_));
+
   depth_msg_->encoding = sensor_msgs::image_encodings::TYPE_16UC1;
   EXPECT_NO_THROW(dtl.convert_msg(depth_msg_, info_msg_));
 }
@@ -307,6 +314,110 @@ TEST(ConvertTest, testNegativeInf)
   }
 
   ASSERT_LE(nan_count, scan_msg->ranges.size() * 0.80);
+}
+
+sensor_msgs::msg::CameraInfo::SharedPtr makeCameraInfo(
+  uint32_t width, uint32_t height, double cx, double cy)
+{
+  sensor_msgs::msg::CameraInfo::SharedPtr info(new sensor_msgs::msg::CameraInfo);
+  info->height = height;
+  info->width = width;
+  info->distortion_model = "plumb_bob";
+  info->d.resize(5);
+  info->k[0] = 525.0;
+  info->k[2] = cx;
+  info->k[4] = 525.0;
+  info->k[5] = cy;
+  info->k[8] = 1.0;
+  info->r[0] = 1.0;
+  info->r[4] = 1.0;
+  info->r[8] = 1.0;
+  info->p[0] = 525.0;
+  info->p[2] = cx;
+  info->p[5] = 525.0;
+  info->p[6] = cy;
+  info->p[10] = 1.0;
+  return info;
+}
+
+sensor_msgs::msg::Image::SharedPtr makeDepthImage(
+  uint32_t width, uint32_t height, const std::string & encoding,
+  uint32_t step, size_t data_size)
+{
+  sensor_msgs::msg::Image::SharedPtr depth(new sensor_msgs::msg::Image);
+  depth->height = height;
+  depth->width = width;
+  depth->encoding = encoding;
+  depth->is_bigendian = false;
+  depth->step = step;
+  depth->data.assign(data_size, 0);
+  return depth;
+}
+
+TEST(ConvertTest, testValidImage16UC1)
+{
+  depthimage_to_laserscan::DepthImageToLaserScan dtl(g_scan_time, g_range_min,
+    g_range_max, g_scan_height, g_output_frame);
+  auto depth = makeDepthImage(
+    640, 480, sensor_msgs::image_encodings::TYPE_16UC1, 1280, 480 * 1280);
+  auto info = makeCameraInfo(640, 480, 320.0, 240.0);
+  sensor_msgs::msg::LaserScan::SharedPtr scan;
+  EXPECT_NO_THROW(scan = dtl.convert_msg(depth, info));
+  ASSERT_TRUE(scan);
+  EXPECT_EQ(scan->ranges.size(), depth->width);
+}
+
+TEST(ConvertTest, testValidImage32FC1)
+{
+  depthimage_to_laserscan::DepthImageToLaserScan dtl(g_scan_time, g_range_min,
+    g_range_max, g_scan_height, g_output_frame);
+  auto depth = makeDepthImage(
+    640, 480, sensor_msgs::image_encodings::TYPE_32FC1, 2560, 480 * 2560);
+  auto info = makeCameraInfo(640, 480, 320.0, 240.0);
+  sensor_msgs::msg::LaserScan::SharedPtr scan;
+  EXPECT_NO_THROW(scan = dtl.convert_msg(depth, info));
+  ASSERT_TRUE(scan);
+  EXPECT_EQ(scan->ranges.size(), depth->width);
+}
+
+TEST(ConvertTest, testShortData16UC1)
+{
+  depthimage_to_laserscan::DepthImageToLaserScan dtl(g_scan_time, g_range_min,
+    g_range_max, g_scan_height, g_output_frame);
+  auto depth = makeDepthImage(
+    640, 480, sensor_msgs::image_encodings::TYPE_16UC1, 1280, 16);
+  auto info = makeCameraInfo(640, 480, 320.0, 240.0);
+  EXPECT_THROW(dtl.convert_msg(depth, info), std::runtime_error);
+}
+
+TEST(ConvertTest, testShortData32FC1)
+{
+  depthimage_to_laserscan::DepthImageToLaserScan dtl(g_scan_time, g_range_min,
+    g_range_max, g_scan_height, g_output_frame);
+  auto depth = makeDepthImage(
+    640, 480, sensor_msgs::image_encodings::TYPE_32FC1, 2560, 16);
+  auto info = makeCameraInfo(640, 480, 320.0, 240.0);
+  EXPECT_THROW(dtl.convert_msg(depth, info), std::runtime_error);
+}
+
+TEST(ConvertTest, testSmallStep16UC1)
+{
+  depthimage_to_laserscan::DepthImageToLaserScan dtl(g_scan_time, g_range_min,
+    g_range_max, g_scan_height, g_output_frame);
+  auto depth = makeDepthImage(
+    640, 480, sensor_msgs::image_encodings::TYPE_16UC1, 640, 480 * 640);
+  auto info = makeCameraInfo(640, 480, 320.0, 240.0);
+  EXPECT_THROW(dtl.convert_msg(depth, info), std::runtime_error);
+}
+
+TEST(ConvertTest, testSmallStep32FC1)
+{
+  depthimage_to_laserscan::DepthImageToLaserScan dtl(g_scan_time, g_range_min,
+    g_range_max, g_scan_height, g_output_frame);
+  auto depth = makeDepthImage(
+    640, 480, sensor_msgs::image_encodings::TYPE_32FC1, 1280, 480 * 1280);
+  auto info = makeCameraInfo(640, 480, 320.0, 240.0);
+  EXPECT_THROW(dtl.convert_msg(depth, info), std::runtime_error);
 }
 
 // Run all the tests that were declared with TEST()
